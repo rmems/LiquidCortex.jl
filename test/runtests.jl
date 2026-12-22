@@ -579,19 +579,14 @@ end
             Float32[1.0, 0.0], Float32[0.0, 1.0], Float32[1.0, 1.0], 0.0f0, w_max)
         @test nzVal[1] == Float16(0.5)
 
-        # Readout Hebbian: only positive outputs potentiate, in the trace direction.
-        W = zeros(Float32, 2, 3)
+        # Above/below-mean traces have opposite effects, reversed for negative output.
+        W = zeros(Float32, 3, 3)
         LiquidCortex._readout_hebbian_update!(
-            W, Float32[1.0, -0.5], Float32[1.0, 0.0, 2.0], 0.1f0, 1.0f0)
-        @test W[1, 1] ≈ 0.1f0
-        @test W[1, 2] ≈ 0.0f0
-        @test W[1, 3] ≈ 0.2f0
-        @test all(W[2, :] .== 0.0f0)
-
-        W_clamp = fill(0.95f0, 1, 1)
+            W, Float32[1, -0.5, 0], Float32[1, 0, 2], 0.1f0, 1f0)
+        @test W ≈ Float32[0 -0.1 0.1; 0 0.1 -0.1; 0 0 0]
         LiquidCortex._readout_hebbian_update!(
-            W_clamp, Float32[1.0], Float32[1.0], 1.0f0, 1.0f0)
-        @test W_clamp[1, 1] == 1.0f0
+            W, Float32[1, -1, 0], Float32[1, 0, 2], 1f0, 1f0)
+        @test W == Float32[0 -1 1; 0 1 -1; 0 0 0]
 
         # CSC validation + edge-list construction (host arrays).
         colPtr = [1, 2, 2, 4]
@@ -1237,14 +1232,14 @@ end
             free!(brain); reclaim_gpu!()
         end
 
-        @testset "GPU: plasticity=:none freezes W_out" begin
+        @testset "GPU: default freezes W_out" begin
             seed_test_rng!(20260915)
             brain = SparseBrain(20.0f0; n_in=8, n_out=4, name="tdd-none",
                 cfg=gpu_test_cfg())
             u = cu(randn(Float32, 8) .* 0.2f0)
             W0 = copy(Array(brain.W_out))
             for _ in 1:40
-                step!(brain, u; plasticity=:none, inhibition=0.1f0)
+                step!(brain, u; inhibition=0.1f0)
             end
             @test Array(brain.W_out) == W0
             @test brain.tick_count == 40
@@ -1258,7 +1253,7 @@ end
             seed_test_rng!(20260915)
             brain = SparseBrain(20.0f0; n_in=8, n_out=4, name="tdd-ro",
                 cfg=gpu_test_cfg())
-            u = cu(randn(Float32, 8) .* 0.3f0)
+            u = cu(randn(Float32, 8) .* 10f0)
             W0 = copy(Array(brain.W_out))
             for _ in 1:50
                 step!(brain, u; plasticity=:readout_only, inhibition=0.05f0,
@@ -1268,12 +1263,7 @@ end
             @test all(isfinite, Array(get_output(brain)))
             W1 = Array(brain.W_out)
             @test !all(W1 .== W0)
-            # Host kernel on the last traces/output must match the same sign rule.
-            W_dir = copy(W0)
-            LiquidCortex._readout_hebbian_update!(
-                W_dir, Float32[1.0, 1.0, 1.0, 1.0], ones(Float32, size(W0, 2)),
-                0.01f0, LiquidCortex.W_MAX)
-            @test all(W_dir .>= W0)
+            @test any(W1 .< W0) && any(W1 .> W0)
             free!(brain); reclaim_gpu!()
         end
 
@@ -1387,4 +1377,5 @@ end
 
 end
 
+include("readout_replay.jl")
 include("interoception_tests.jl")

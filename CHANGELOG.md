@@ -13,6 +13,12 @@ change under `0.2.0`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `step!` and `ensemble_step!` now default to `plasticity=:none`.
+  Both opt-in plasticity modes use a signed, neuron-centered readout update
+  instead of monotonically increasing weights (RM-1494).
+
 ### Added
 
 - Machine Interoception Benchmark v1 (`examples/interoception/`, `docs/machine-interoception.md`):
