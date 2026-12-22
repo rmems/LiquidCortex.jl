@@ -151,7 +151,9 @@ These are two different things:
 Both experimental modes update each readout row by
 `reflex_eta * sign(previous_output) * (trace_pre - mean(trace_pre))`, then
 clamp to ±`cfg.w_max`. Centering across neurons lets below-average traces
-weaken weights for a positive output. This unsupervised rule can perform
+weaken weights for a positive output. With `N=1`, centering always gives zero,
+so both experimental modes only clamp the readout weights.
+This unsupervised rule can perform
 worse than a frozen readout and does not fit a target. See the [seeded replay](docs/readout-replay.md).
 
 *Bi & Poo (1998); Hebb (1949)*

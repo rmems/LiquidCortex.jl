@@ -1152,6 +1152,7 @@ does not produce a `step!` name collision.
   `:readout_only` adds `η sign(previous output) (trace_pre - mean(trace_pre))ᵀ`
   every 10 ticks, clamped to ±`cfg.w_max`. This is unsupervised.
   `:recurrent_stdp` also applies pair STDP to sparse `W` nonzeros every tick.
+  With `N=1`, the centered trace is zero, so both modes only clamp `W_out`.
 - `recurrent_eta`: learning rate for pair STDP (default `1f-4`; must be finite when
   `plasticity=:recurrent_stdp`). Independent of `reflex_eta` / reflex gating.
 - `sync`: call `CUDA.synchronize()` at end (default `true`).
