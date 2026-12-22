@@ -6,10 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Under 0.x, a breaking change bumps the minor version (`0.2.0` → `0.3.0`).
 
-The only git tag in the repository is `v0.1.0`. `Project.toml` currently
-reads `0.2.0` but that string was never tagged, and later breaking PRs did not
-bump it. **The next release must be `0.3.0`.** Do not land another breaking
-change under `0.2.0`.
+The next release targets `0.3.0`. Version `0.2.0` was never tagged.
 
 ## [Unreleased]
 
@@ -18,6 +15,8 @@ change under `0.2.0`.
 - **Breaking:** `step!` and `ensemble_step!` now default to `plasticity=:none`.
   Both opt-in plasticity modes use a signed, neuron-centered readout update
   instead of monotonically increasing weights (RM-1494).
+  **Migration:** pass `plasticity=:readout_only` to keep adapting the readout
+  with frozen recurrent weights. The old positive-only rule is no longer available.
 
 ### Added
 
