@@ -1555,7 +1555,7 @@ small = EnsembleBrain(; n_in=4, n_out=2,
     cfg=BrainConfig(N=128, hist_depth=8, rng=Random.Xoshiro(1)),
     taus=Float32[10, 50], weights=Float32[0.6, 0.4])
 u = CUDA.zeros(Float32, 8)
-ensemble_step!(ensemble, u; inhibition=0.3f0, reflex_signal=0.2f0)
+ensemble_step!(ensemble, u; inhibition=0.3f0)
 y = get_ensemble_output(ensemble)             # Vector{Float32} of length 4
 ```
 """
@@ -1728,6 +1728,7 @@ with `eb.weights`.
   `record_history`, `use_device_noise`: forwarded to each lobe's `step!`.
 - `reflex_signal`: when `|reflex_signal| > 0.1`, the minimum-τ lobe (earliest
   index on a tie) gets a 5× **readout** learning-rate boost (`reflex_eta` only).
+  This only affects every tenth tick with `:readout_only` or `:recurrent_stdp`.
   Does not scale `recurrent_eta` / pair STDP. Default taus put that lobe first
   (`τ_m=10`).
 
@@ -1747,8 +1748,12 @@ a later read cannot mix simulated times or return a stale aggregate.
 using LiquidCortex, CUDA
 ensemble = EnsembleBrain(; n_in=8, n_out=4)
 u = CUDA.zeros(Float32, 8)
-ensemble_step!(ensemble, u; inhibition=0.3f0)
-ensemble_step!(ensemble, u; inhibition=0.1f0, reflex_signal=0.5f0)  # min-τ boost
+for _ in 1:9
+    ensemble_step!(ensemble, u; inhibition=0.3f0)
+end
+# Tick 10: boost the minimum-τ lobe's readout learning rate.
+ensemble_step!(ensemble, u; inhibition=0.1f0, reflex_signal=0.5f0,
+               plasticity=:readout_only)
 y = get_ensemble_output(ensemble)
 ```
 """
@@ -1903,7 +1908,7 @@ aggregation weights as that method.
 
 # Keyword Arguments
 - `reflex_signal` (default `0`): min-τ lobe readout-learning boost when
-  `|reflex_signal| > 0.1`
+  `|reflex_signal| > 0.1` on every tenth tick with readout learning enabled.
 - `inhibition`, `reflex_eta`, `plasticity`, `recurrent_eta`, `sync`,
   `record_history`, `use_device_noise`: forwarded unchanged
 
