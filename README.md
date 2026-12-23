@@ -38,7 +38,7 @@ The package itself stays application-neutral: it steps any time series you feed 
 - Configurable input/output dimensions (`n_in`, `n_out`) and an explicit `rng` for reproducible topology / noise
 - OU-SDE dynamics: `dV = ((V_rest - V)/τ + I_rec + I_ext)dt + σ dW`
 - cuSPARSE Float16 sparse mat-vec on GPU (fits 65k neurons in 16 GB VRAM)
-- Opt-in recurrent pair-STDP (`plasticity=:recurrent_stdp`) with eligibility traces; the default `:readout_only` keeps recurrent `W` frozen
+- Opt-in recurrent pair-STDP (`plasticity=:recurrent_stdp`) with eligibility traces; the default `:none` freezes both recurrent and readout weights
 - Configurable rolling spike history buffer (circular, on-GPU; default 1000 ticks) feeding read-only covariance analysis (`compute_reservoir_covariance`)
 - `EnsembleBrain` — multi-lobe: multiple reservoirs with different time constants (`taus` / `weights`)
 - Generic inhibition interface — caller provides a stress signal
@@ -114,9 +114,9 @@ LiquidCortex is an experimental Julia package. Defaults are intentional:
 
 | Keyword | Default / values | Meaning |
 |---------|------------------|---------|
-| `plasticity` | **default** `:readout_only` | Frozen recurrent `W`; Hebbian `W_out` every 10 ticks |
-| | opt-in `:recurrent_stdp` | Experimental pair STDP on sparse edges every tick |
-| | opt-in `:none` | No weight updates |
+| `plasticity` | **default** `:none` | Preserve recurrent `W` and Xavier-initialized `W_out` |
+| | opt-in `:readout_only` | Experimental signed Hebbian update every 10 ticks |
+| | opt-in `:recurrent_stdp` | Same readout update plus recurrent pair STDP every tick |
 | `recurrent_eta` | default `1f-4` | Learning rate for `:recurrent_stdp` |
 | `sync` | default `true` | `CUDA.synchronize()` at end of step; host spike diagnostics only when true |
 | `record_history` | default `true` | Write spike history; if false, covariance helpers may see stale/incomplete history |
@@ -148,10 +148,41 @@ These are two different things:
   computes the covariance of the rolling spike history on a subsample
   (`BrainConfig.cov_subsample`, default 8192, clamped to `N`) and never updates any weight.
 
-The default `:readout_only` mode trains neither: recurrent `W` stays frozen and only the
-Hebbian readout `W_out` adapts.
+Both experimental modes update each readout row by
+`reflex_eta * sign(previous_output) * (trace_pre - mean(trace_pre))`, then
+clamp to ±`cfg.w_max`. Centering across neurons lets below-average traces
+weaken weights for a positive output. With `N=1`, centering always gives zero,
+so both experimental modes only clamp the readout weights.
+This unsupervised rule can perform
+worse than a frozen readout and does not fit a target. See the [seeded replay](docs/readout-replay.md).
 
 *Bi & Poo (1998); Hebb (1949)*
+
+## Offline supervised readout
+
+Use the default frozen reservoir. For a small model, collect one host spike
+vector per tick and fit a ridge decoder after washout. Here `inputs` is a
+vector of input vectors and `target[t]` is the scalar signal to reconstruct
+one tick later. Keep the last quarter for evaluation.
+
+```julia
+using LinearAlgebra
+X = Matrix{Float32}(undef, brain.cfg.N, length(inputs))
+for t in eachindex(inputs)
+    step!(brain, inputs[t])
+    X[:, t] = spikes(brain)
+end
+split = 3 * length(inputs) ÷ 4
+train = 65:split  # discard the first 64 ticks
+A = X[:, train]
+w = (A * A' + 1f0I) \ (A * target[train .- 1])
+prediction = X[:, split+1:end]' * w  # compare with target[split:end-1]
+```
+
+This decoder stays on the host and leaves `brain.W_out` unchanged. The
+dense solve uses quadratic memory in neuron count. Subsample neurons or
+use a smaller reservoir before forming the Gram matrix.
+
 
 ## Machine Interoception Benchmark
 

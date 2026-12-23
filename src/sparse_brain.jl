@@ -513,10 +513,11 @@ function _pair_stdp_apply!(nzVal, pre_idx, post_idx, trace_pre, trace_post, S,
     return nzVal
 end
 
-"""Hebbian readout update: `ΔW_out = η · 1(y>0) · trace_preᵀ`, then clamp."""
+"""Experimental signed Hebbian rule with traces centered across neurons."""
 function _readout_hebbian_update!(W_out, output, trace_pre, reflex_eta::Float32, w_max::Float32)
-    S_out = output .> 0.0f0
-    W_out .+= reflex_eta .* (Float32.(S_out) * trace_pre')
+    # Keep the reduction on device even when stepping asynchronously.
+    centered = trace_pre .- mean(trace_pre; dims=1)
+    W_out .+= reflex_eta .* sign.(output) .* centered'
     clamp!(W_out, -w_max, w_max)
     return nothing
 end
@@ -1038,7 +1039,7 @@ end
 function _step_impl!(brain::SparseBrain, u::CuVector{Float32};
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,
@@ -1128,7 +1129,7 @@ end
 
 """
     step!(brain::SparseBrain, u; inhibition=0.0, reflex_eta=ETA,
-          plasticity=:readout_only, recurrent_eta=1f-4, sync=true,
+          plasticity=:none, recurrent_eta=1f-4, sync=true,
           record_history=true, use_device_noise=false) -> Nothing
 
 Execute one OU-SDE simulation timestep on a single lobe.
@@ -1147,9 +1148,11 @@ does not produce a `step!` name collision.
   `[0, brain.cfg.max_inhibition]`). Raises the spike threshold by
   `inhibition * brain.cfg.inhibition_gain` mV.
 - `reflex_eta`: Hebbian learning rate for `W_out` (default `ETA` = $(ETA)).
-- `plasticity`: one of `:readout_only` (default; frozen `W` plus Hebbian `W_out`
-  every 10 ticks), `:recurrent_stdp` (pair STDP every tick on sparse `W`
-  nonzeros plus readout Hebbian), or `:none` (no weight updates).
+- `plasticity`: `:none` (default) freezes both weight matrices. Experimental
+  `:readout_only` adds `η sign(previous output) (trace_pre - mean(trace_pre))ᵀ`
+  every 10 ticks, clamped to ±`cfg.w_max`. This is unsupervised.
+  `:recurrent_stdp` also applies pair STDP to sparse `W` nonzeros every tick.
+  With `N=1`, the centered trace is zero, so both modes only clamp `W_out`.
 - `recurrent_eta`: learning rate for pair STDP (default `1f-4`; must be finite when
   `plasticity=:recurrent_stdp`). Independent of `reflex_eta` / reflex gating.
 - `sync`: call `CUDA.synchronize()` at end (default `true`).
@@ -1177,7 +1180,7 @@ y = get_output(brain)                      # Vector{Float32} of length 4
 function step!(brain::SparseBrain, u::CuVector{Float32};
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,
@@ -1195,7 +1198,7 @@ end
 function step!(brain::SparseBrain, u::AbstractVector;
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,
@@ -1552,7 +1555,7 @@ small = EnsembleBrain(; n_in=4, n_out=2,
     cfg=BrainConfig(N=128, hist_depth=8, rng=Random.Xoshiro(1)),
     taus=Float32[10, 50], weights=Float32[0.6, 0.4])
 u = CUDA.zeros(Float32, 8)
-ensemble_step!(ensemble, u; inhibition=0.3f0, reflex_signal=0.2f0)
+ensemble_step!(ensemble, u; inhibition=0.3f0)
 y = get_ensemble_output(ensemble)             # Vector{Float32} of length 4
 ```
 """
@@ -1626,7 +1629,7 @@ function _ensemble_step_impl!(eb::EnsembleBrain, u::CuVector{Float32};
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
     reflex_signal::Real=0.0f0,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,
@@ -1708,7 +1711,7 @@ end
 
 """
     ensemble_step!(eb, u; inhibition=0.0, reflex_eta=ETA, reflex_signal=0.0,
-                   plasticity=:readout_only, recurrent_eta=1f-4, sync=true,
+                   plasticity=:none, recurrent_eta=1f-4, sync=true,
                    record_history=true, use_device_noise=false) -> Nothing
 
 Step all lobes independently on the same input, then aggregate readouts
@@ -1725,6 +1728,7 @@ with `eb.weights`.
   `record_history`, `use_device_noise`: forwarded to each lobe's `step!`.
 - `reflex_signal`: when `|reflex_signal| > 0.1`, the minimum-τ lobe (earliest
   index on a tie) gets a 5× **readout** learning-rate boost (`reflex_eta` only).
+  This only affects every tenth tick with `:readout_only` or `:recurrent_stdp`.
   Does not scale `recurrent_eta` / pair STDP. Default taus put that lobe first
   (`τ_m=10`).
 
@@ -1744,8 +1748,12 @@ a later read cannot mix simulated times or return a stale aggregate.
 using LiquidCortex, CUDA
 ensemble = EnsembleBrain(; n_in=8, n_out=4)
 u = CUDA.zeros(Float32, 8)
-ensemble_step!(ensemble, u; inhibition=0.3f0)
-ensemble_step!(ensemble, u; inhibition=0.1f0, reflex_signal=0.5f0)  # min-τ boost
+for _ in 1:9
+    ensemble_step!(ensemble, u; inhibition=0.3f0)
+end
+# Tick 10: boost the minimum-τ lobe's readout learning rate.
+ensemble_step!(ensemble, u; inhibition=0.1f0, reflex_signal=0.5f0,
+               plasticity=:readout_only)
 y = get_ensemble_output(ensemble)
 ```
 """
@@ -1753,7 +1761,7 @@ function ensemble_step!(eb::EnsembleBrain, u::CuVector{Float32};
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
     reflex_signal::Real=0.0f0,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,
@@ -1773,7 +1781,7 @@ function ensemble_step!(eb::EnsembleBrain, u::AbstractVector;
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
     reflex_signal::Real=0.0f0,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,
@@ -1888,7 +1896,7 @@ end
 
 """
     step!(eb::EnsembleBrain, u; inhibition=0.0, reflex_eta=ETA, reflex_signal=0.0,
-          plasticity=:readout_only, recurrent_eta=1f-4, sync=true,
+          plasticity=:none, recurrent_eta=1f-4, sync=true,
           record_history=true, use_device_noise=false) -> Nothing
 
 Forwards to [`ensemble_step!`](@ref). Same arguments, keywords, and
@@ -1900,7 +1908,7 @@ aggregation weights as that method.
 
 # Keyword Arguments
 - `reflex_signal` (default `0`): min-τ lobe readout-learning boost when
-  `|reflex_signal| > 0.1`
+  `|reflex_signal| > 0.1` on every tenth tick with readout learning enabled.
 - `inhibition`, `reflex_eta`, `plasticity`, `recurrent_eta`, `sync`,
   `record_history`, `use_device_noise`: forwarded unchanged
 
@@ -1918,7 +1926,7 @@ function step!(eb::EnsembleBrain, u::CuVector{Float32};
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
     reflex_signal::Real=0.0f0,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,
@@ -1939,7 +1947,7 @@ function step!(eb::EnsembleBrain, u::AbstractVector;
     inhibition::Real=0.0f0,
     reflex_eta::Real=ETA,
     reflex_signal::Real=0.0f0,
-    plasticity::Symbol=:readout_only,
+    plasticity::Symbol=:none,
     recurrent_eta::Real=1.0f-4,
     sync::Bool=true,
     record_history::Bool=true,

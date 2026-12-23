@@ -1,7 +1,7 @@
 name = "LiquidCortex"
 uuid = "1f75a0df-502a-4be0-9310-97a9e2e7f166"
 license = "MIT OR Apache-2.0"
-version = "0.2.0"
+version = "0.3.0"
 
 [deps]
 ArnoldiMethod = "ec485272-7323-5ecc-a04f-4719b315124d"
