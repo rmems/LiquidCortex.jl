@@ -10,6 +10,8 @@ The next release targets `0.3.0`. Version `0.2.0` was never tagged.
 
 ## [Unreleased]
 
+## [0.3.0] - untagged
+
 ### Changed
 
 - **Breaking:** `step!` and `ensemble_step!` now default to `plasticity=:none`.
@@ -17,6 +19,10 @@ The next release targets `0.3.0`. Version `0.2.0` was never tagged.
   instead of monotonically increasing weights (RM-1494).
   **Migration:** pass `plasticity=:readout_only` to keep adapting the readout
   with frozen recurrent weights. The old positive-only rule is no longer available.
+
+- README/docs describe LiquidCortex as an experimental GPU sparse LSM, add "Where LiquidCortex
+  Fits", and separate recurrent pair-STDP from read-only covariance analysis in the wording.
+  Documenter `authors` updated to `rmems`.
 
 ### Added
 
@@ -51,12 +57,6 @@ The next release targets `0.3.0`. Version `0.2.0` was never tagged.
   `CONTRIBUTING.md`, `SECURITY.md`, and `.JuliaFormatter.toml`.
 - CI-only Manifest at `.github/ci-manifest/Manifest.toml` (Julia 1.13). Root
   `Manifest.toml` stays gitignored so library consumers are not pinned.
-
-### Changed
-
-- README/docs describe LiquidCortex as an experimental GPU sparse LSM, add "Where LiquidCortex
-  Fits", and separate recurrent pair-STDP from read-only covariance analysis in the wording.
-  Documenter `authors` updated to `rmems`.
 
 ### Removed
 
