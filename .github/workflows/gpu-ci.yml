@@ -8,23 +8,14 @@ name: GPU CI (self-hosted)
 # so GITHUB_TOKEN cannot leak runner inventory and an offline host skips this
 # workflow instead of leaving a self-hosted job queued for 24 hours.
 #
-# Security: never run untrusted fork PR code on the persistent self-hosted host
-# (GitHub recommendation). Same-repo PRs, pushes, and manual dispatch only.
+# Dispatch GPU runner canary on upstream main first. The picker needs a
+# successful heartbeat within the last 30 minutes.
 on:
-  pull_request:
-    branches:
-      - '**'
-  push:
-    branches:
-      - main
-      - 'release/*'
   workflow_dispatch:
 
-# Serialize per-ref so an unrelated PR does not cancel main/release GPU jobs.
-# Do not cancel main/release pushes — only cancel superseded PR runs.
 concurrency:
   group: liquidcortex-gpu-${{ github.repository }}-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -32,10 +23,11 @@ permissions:
 jobs:
   pick-gpu-runner:
     name: Select GPU host
-    # Fork PRs: skip before checkout so untrusted code never reaches a runner.
+    # Both self-hosted jobs depend on this gate.
     if: >
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'rmems/LiquidCortex.jl' &&
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Only the picker reads Actions metadata; GPU jobs get contents:read.
     permissions:
