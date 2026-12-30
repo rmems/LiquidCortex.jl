@@ -41,11 +41,11 @@ Julia package with CUDA acceleration, cuSPARSE Float16, STDP covariance learning
 - Stochastic GPU cases seed host `Random` and `CUDA.seed!`
 - CI workflows run Julia **1.13.2**. Compat declares `1.10, 1.11, 1.12`, which resolves to the range `[1.10, 2.0)` and therefore already admits 1.13 — but 1.10 and 1.11 are never built.
 - **CPU smoke:** `.github/workflows/ci.yml` → `ubuntu-latest`
-- **GPU tests (manual):** In Actions on upstream `main`, dispatch **GPU runner
-  canary** first. After a canary job succeeds, dispatch **GPU CI (self-hosted)**
-  on `main` within 30 minutes. The picker selects an idle Linux `gpu` or
-  Windows `liquidcortex` runner with a fresh heartbeat. GPU CI skips if neither
-  qualifies. PRs and pushes run their automatic checks on GitHub-hosted runners.
+- **GPU tests:** `.github/workflows/gpu-ci.yml` picks the first available
+  self-hosted runner — Linux `self-hosted`, `Linux`, `X64`, `gpu`
+  (`ShipOfTheseus` / `wsl-liquidcortex`) or Windows `self-hosted`, `Windows`,
+  `X64`, `liquidcortex` (`DESKTOP-4E1V5HV-liquidcortex`). If neither has a fresh
+  `gpu-runner-canary.yml` heartbeat, the GPU job skips instead of queueing.
 - GPU jobs use a repo-wide concurrency group so only one GPU suite runs at a time
 - **Windows coverage exception:** the Windows GPU job cannot use
   `julia-actions/julia-processcoverage` — the composite action runs plain

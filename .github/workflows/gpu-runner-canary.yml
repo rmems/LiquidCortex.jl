@@ -10,7 +10,8 @@ concurrency:
   group: gpu-runner-canary-${{ github.ref }}
   cancel-in-progress: true
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   linux-canary:
